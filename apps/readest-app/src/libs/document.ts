@@ -230,6 +230,12 @@ export interface DocumentLoaderOptions {
    */
   nativeFilePath?: string;
   /**
+   * Open a PDF reflowed (Readloom): pages re-laid out to the screen's width
+   * by the native core. Needs `nativeFilePath`; a PDF the core can't reflow
+   * opens as usual.
+   */
+  reflowPDF?: boolean;
+  /**
    * Lay out each wide page of a comic (a double-page spread stored as one
    * image) as a spread of its own. The pages are measured up front, reading
    * every page's header, unless `known` holds what an earlier open found; and
@@ -399,12 +405,14 @@ const makeLegacyNameFinder = (entries: Entry[], text: Entry) => {
 export class DocumentLoader {
   private file: File;
   private nativeFilePath?: string;
+  private reflowPDF: boolean;
   private widePages?: WidePagesOptions;
   private epubSnapshot?: string | null;
 
   constructor(file: File, options: DocumentLoaderOptions = {}) {
     this.file = file;
     this.nativeFilePath = options.nativeFilePath;
+    this.reflowPDF = !!options.reflowPDF;
     this.widePages = options.widePages;
     this.epubSnapshot = options.epubSnapshot;
   }
@@ -815,6 +823,14 @@ export class DocumentLoader {
         const { makePDF } = await import('foliate-js/pdf.js');
         book = await makePDF(this.file);
         format = 'PDF';
+        if (this.reflowPDF && this.nativeFilePath) {
+          const { makeReflowedPDF } = await import('@/libs/reflowPDF');
+          const pdf = book as unknown as BookDoc;
+          book = await makeReflowedPDF(pdf, this.nativeFilePath).catch((e: unknown) => {
+            console.warn('PDF reflow unavailable, opening the PDF as is', e);
+            return pdf;
+          });
+        }
       } else if (await (await import('foliate-js/mobi.js')).isMOBI(this.file)) {
         const fflate = await import('foliate-js/vendor/fflate.js');
         const { MOBI } = await import('foliate-js/mobi.js');
