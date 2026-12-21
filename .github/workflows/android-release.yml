@@ -18,9 +18,16 @@ name: Android release (Readloom)
 on:
   push:
     tags: ['v*']
-  # A dry run from the Actions tab builds and signs, then keeps the APK as an artifact instead of
-  # publishing it: a check that the build and the signing secrets still work.
+  # From the Actions tab (it works from a phone too). With no tag it's a dry run: it builds and
+  # signs, then keeps the APK as an artifact instead of publishing it, a check that the build and
+  # the signing secrets still work. With a tag it publishes a release, creating that tag on the
+  # commit it built, like pushing the tag would.
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to publish, e.g. v0.12.26-reflow.2 (empty: dry run)'
+        required: false
+        default: ''
 
 permissions:
   contents: write
@@ -47,17 +54,31 @@ jobs:
           submodules: recursive
 
       - name: Check the tag against package.json
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           declared=$(node -p "require('./apps/readest-app/package.json').version")
-          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] && [ -z "$INPUT_TAG" ]; then
+            tag=""
             version="$declared"
           else
-            version="${GITHUB_REF_NAME#v}"
+            tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+            if ! [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+              echo "::error::Tag \"$tag\" isn't vX.Y.Z or vX.Y.Z-suffix"
+              exit 1
+            fi
+            if [ -n "$INPUT_TAG" ] && gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$tag" > /dev/null 2>&1; then
+              echo "::error::Tag $tag already exists"
+              exit 1
+            fi
+            version="${tag#v}"
           fi
           if [ "${version%%-*}" != "$declared" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME doesn't match version \"$declared\" in apps/readest-app/package.json"
+            echo "::error::Tag $tag doesn't match version \"$declared\" in apps/readest-app/package.json"
             exit 1
           fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
           echo "VERSION=$version" >> "$GITHUB_ENV"
           echo "APK=Readloom_${version}_arm64.apk" >> "$GITHUB_ENV"
 
@@ -183,7 +204,7 @@ jobs:
           fi
 
       - name: Keep the dry-run APK
-        if: github.event_name == 'workflow_dispatch'
+        if: github.event_name == 'workflow_dispatch' && inputs.tag == ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: readloom-dry-run
@@ -191,7 +212,7 @@ jobs:
           retention-days: 3
 
       - name: Publish
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -208,8 +229,9 @@ jobs:
           else
             channel_args=(--latest)
           fi
-          gh release create "$GITHUB_REF_NAME" "$APK" \
-            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "${channel_args[@]}" "${notes_args[@]}"
+          # On a dispatch this also creates the tag. Made with GITHUB_TOKEN, it starts no new run.
+          gh release create "$TAG" "$APK" --target "$GITHUB_SHA" \
+            --repo "$GITHUB_REPOSITORY" --title "$TAG" "${channel_args[@]}" "${notes_args[@]}"
 
       - name: Remove the keystore
         if: always()
