@@ -1,0 +1,203 @@
+name: Android release (Readloom)
+
+# Readloom's own release: pushing a vX.Y.Z tag builds and signs the arm64 APK and publishes it
+# as a GitHub Release. A suffixed tag (vX.Y.Z-reflow.1) publishes a pre-release. The part before
+# the suffix must match `version` in apps/readest-app/package.json, which follows upstream; the
+# full tag is stamped into the APK's versionName at build time, so package.json needn't change.
+#
+# Upstream's release.yml is left untouched to keep upstream syncs clean. It starts only on a
+# release published by hand or by a token other than GITHUB_TOKEN, so the releases made here
+# never trigger it; disable it in the Actions tab anyway.
+#
+# Secrets: READLOOM_KEYSTORE_B64 (the .jks, base64), READLOOM_KEY_ALIAS, READLOOM_KEY_PASSWORD
+# (upstream's gradle config uses the same password for the store and the key).
+# Variable (optional): READLOOM_CERT_SHA256, the release certificate's SHA-256. Once set, an APK
+# signed with any other key fails the release instead of being published, since it couldn't
+# update an installed copy.
+
+on:
+  push:
+    tags: ['v*']
+  # A dry run from the Actions tab builds and signs, then keeps the APK as an artifact instead of
+  # publishing it: a check that the build and the signing secrets still work.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Its own package, so it installs next to upstream Readest instead of clashing with it.
+  READLOOM_APPLICATION_ID: dev.kylobyte.readloom
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Check the tag against package.json
+        run: |
+          declared=$(node -p "require('./apps/readest-app/package.json').version")
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then
+            version="$declared"
+          else
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          if [ "${version%%-*}" != "$declared" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME doesn't match version \"$declared\" in apps/readest-app/package.json"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "APK=Readloom_${version}_arm64.apk" >> "$GITHUB_ENV"
+
+      - name: Check the signing secrets
+        env:
+          KEYSTORE_B64: ${{ secrets.READLOOM_KEYSTORE_B64 }}
+          KEY_ALIAS: ${{ secrets.READLOOM_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.READLOOM_KEY_PASSWORD }}
+        run: |
+          missing=()
+          [ -n "$KEYSTORE_B64" ] || missing+=(READLOOM_KEYSTORE_B64)
+          [ -n "$KEY_ALIAS" ] || missing+=(READLOOM_KEY_ALIAS)
+          [ -n "$KEY_PASSWORD" ] || missing+=(READLOOM_KEY_PASSWORD)
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::Missing secrets: ${missing[*]}"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v6
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: zulu
+          java-version: '17'
+
+      - uses: android-actions/setup-android@be39fa834029ff78f1a44aa3bb0819b8fc2bd8fd # v4
+        with:
+          # The legacy `tools` package (part of the action's default) no longer
+          # exists in the SDK repository and makes sdkmanager fail.
+          packages: 'platform-tools'
+
+      - name: Install the NDK
+        run: sdkmanager "ndk;$NDK_VERSION" > /dev/null
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile --prefer-offline
+
+      - name: Copy pdfjs-dist and simplecc-dist to the public directory
+        run: pnpm --filter @readest/readest-app setup-vendors
+
+      - uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
+        with:
+          targets: aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@eedcf2fb1c22f010a0eb66b92f378c110977f266 # v2
+        with:
+          key: android-arm64-cargo
+
+      # No upstream analytics, sync or Sentry keys. The in-app updater would offer upstream
+      # Readest, which can't install over this differently signed APK, so it stays off.
+      - name: Create .env.local for Next.js
+        run: |
+          {
+            echo "NEXT_PUBLIC_APP_PLATFORM=tauri"
+            echo "NEXT_PUBLIC_DISABLE_UPDATER=1"
+          } > apps/readest-app/.env.local
+
+      - name: Set up release signing
+        env:
+          KEYSTORE_B64: ${{ secrets.READLOOM_KEYSTORE_B64 }}
+          KEY_ALIAS: ${{ secrets.READLOOM_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.READLOOM_KEY_PASSWORD }}
+        run: |
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/readloom-release.jks"
+          {
+            echo "keyAlias=$KEY_ALIAS"
+            echo "password=$KEY_PASSWORD"
+            echo "storeFile=$RUNNER_TEMP/readloom-release.jks"
+          } > "$RUNNER_TEMP/keystore.properties"
+
+      - name: Build the APK
+        timeout-minutes: 90
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/${{ env.NDK_VERSION }}
+        run: |
+          cd apps/readest-app
+          rm -rf src-tauri/gen/android
+          pnpm tauri android init
+          pnpm tauri icon ../../data/icons/readest-book.png
+          # Restores the tracked gen/android files that init overwrote, package.json included.
+          git checkout .
+          # So the stamp has to come after the checkout.
+          node -e "const f='package.json';const j=require('./'+f);j.version=process.env.VERSION;require('fs').writeFileSync(f, JSON.stringify(j,null,2)+'\n')"
+          cp "$RUNNER_TEMP/keystore.properties" src-tauri/gen/android/keystore.properties
+          pnpm tauri android build -t aarch64
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/$APK"
+
+      - name: Check the package and the signature
+        env:
+          EXPECTED_CERT_SHA256: ${{ vars.READLOOM_CERT_SHA256 }}
+        run: |
+          build_tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          package=$("$build_tools/aapt2" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
+          if [ "$package" != "$READLOOM_APPLICATION_ID" ]; then
+            echo "::error::APK package is $package, expected $READLOOM_APPLICATION_ID"
+            exit 1
+          fi
+          actual=$("$build_tools/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          echo "Release certificate SHA-256: $actual"
+          if [ -z "$EXPECTED_CERT_SHA256" ]; then
+            echo "::warning::READLOOM_CERT_SHA256 not set: set it to $actual to pin the release key"
+            exit 0
+          fi
+          expected=$(echo "$EXPECTED_CERT_SHA256" | tr -d ': ' | tr 'A-F' 'a-f')
+          if [ "$actual" != "$expected" ]; then
+            echo "::error::APK signed with $actual, expected $expected"
+            exit 1
+          fi
+
+      - name: Keep the dry-run APK
+        if: github.event_name == 'workflow_dispatch'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: readloom-dry-run
+          path: ${{ env.APK }}
+          retention-days: 3
+
+      - name: Publish
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes="release_notes/$VERSION.md"
+          if [ -f "$notes" ]; then
+            notes_args=(--notes-file "$notes")
+          else
+            notes_args=(--generate-notes)
+          fi
+          # A suffixed tag is a pre-release, which Obtainium skips unless asked to and which never
+          # becomes "latest". Plain vX.Y.Z tags are the stable ones.
+          if [[ "$VERSION" == *-* ]]; then
+            channel_args=(--prerelease --latest=false)
+          else
+            channel_args=(--latest)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$APK" \
+            --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" "${channel_args[@]}" "${notes_args[@]}"
+
+      - name: Remove the keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/readloom-release.jks" "$RUNNER_TEMP/keystore.properties" apps/readest-app/src-tauri/gen/android/keystore.properties
