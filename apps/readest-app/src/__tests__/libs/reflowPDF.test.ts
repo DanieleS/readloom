@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BookDoc } from '@/libs/document';
-import { makeReflowedPDF, pageXHTML, stripURL, type ReflowParams } from '@/libs/reflowPDF';
+import {
+  getReflowParams,
+  makeReflowedPDF,
+  pageXHTML,
+  stripURL,
+  type ReflowParams,
+} from '@/libs/reflowPDF';
 
 const params: ReflowParams = { width: 1080, height: 2340, dpi: 420, textScale: 1, quality: 0.7 };
 
@@ -28,20 +34,30 @@ describe('stripURL', () => {
 });
 
 describe('pageXHTML', () => {
-  it('places one full-width image per strip, in order, with its size', () => {
+  it('draws each strip, in order, as a block masked by the strip in the text colour', () => {
     const doc = new DOMParser().parseFromString(
       pageXHTML(page('k1'), 'android'),
       'application/xhtml+xml',
     );
     expect(doc.querySelector('parsererror')).toBeNull();
-    const imgs = Array.from(doc.querySelectorAll('img'));
-    expect(imgs.map((i) => i.getAttribute('src'))).toEqual([
-      'http://reflowpdf.localhost/?key=k1&strip=0',
-      'http://reflowpdf.localhost/?key=k1&strip=1',
-      'http://reflowpdf.localhost/?key=k1&strip=2',
+    // No <img>: the reader restyles images (size caps, filters, dark-mode inversion).
+    expect(doc.querySelector('img')).toBeNull();
+    const strips = Array.from(doc.querySelectorAll('div.strip'));
+    expect(strips.map((d) => d.getAttribute('style'))).toEqual([
+      "aspect-ratio: 1080 / 500; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=0'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=0')",
+      "aspect-ratio: 1080 / 480; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=1'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=1')",
+      "aspect-ratio: 1080 / 120; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=2'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=2')",
     ]);
-    expect(imgs.map((i) => i.getAttribute('height'))).toEqual(['500', '480', '120']);
-    expect(imgs.every((i) => i.getAttribute('width') === '1080')).toBe(true);
+    const css = doc.querySelector('style')?.textContent ?? '';
+    expect(css).toContain('background-color: currentColor');
+    expect(css).toContain('break-inside: avoid');
+  });
+});
+
+describe('getReflowParams', () => {
+  it('sizes the text from the font size setting, 20px being the printed size', () => {
+    expect(getReflowParams(16).textScale).toBe(0.8);
+    expect(getReflowParams(20).textScale).toBe(1);
   });
 });
 

@@ -235,6 +235,8 @@ export interface DocumentLoaderOptions {
    * opens as usual.
    */
   reflowPDF?: boolean;
+  /** The reader's font size, which sets the reflowed text's size. */
+  reflowFontSize?: number;
   /**
    * Lay out each wide page of a comic (a double-page spread stored as one
    * image) as a spread of its own. The pages are measured up front, reading
@@ -406,6 +408,7 @@ export class DocumentLoader {
   private file: File;
   private nativeFilePath?: string;
   private reflowPDF: boolean;
+  private reflowFontSize?: number;
   private widePages?: WidePagesOptions;
   private epubSnapshot?: string | null;
 
@@ -413,6 +416,7 @@ export class DocumentLoader {
     this.file = file;
     this.nativeFilePath = options.nativeFilePath;
     this.reflowPDF = !!options.reflowPDF;
+    this.reflowFontSize = options.reflowFontSize;
     this.widePages = options.widePages;
     this.epubSnapshot = options.epubSnapshot;
   }
@@ -824,9 +828,10 @@ export class DocumentLoader {
         book = await makePDF(this.file);
         format = 'PDF';
         if (this.reflowPDF && this.nativeFilePath) {
-          const { makeReflowedPDF } = await import('@/libs/reflowPDF');
+          const { getReflowParams, makeReflowedPDF } = await import('@/libs/reflowPDF');
           const pdf = book as unknown as BookDoc;
-          book = await makeReflowedPDF(pdf, this.nativeFilePath).catch((e: unknown) => {
+          const params = getReflowParams(this.reflowFontSize);
+          book = await makeReflowedPDF(pdf, this.nativeFilePath, params).catch((e: unknown) => {
             console.warn('PDF reflow unavailable, opening the PDF as is', e);
             return pdf;
           });

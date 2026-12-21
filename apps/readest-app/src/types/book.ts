@@ -52,6 +52,10 @@ export type ImageViewerGesture = 'tap' | 'longPress';
 
 export const FIXED_LAYOUT_FORMATS: Set<BookFormat> = new Set(['PDF', 'CBZ']);
 
+/** Whether a book opens page by page: a reflowed PDF (Readloom) flows like an EPUB. */
+export const isFixedLayoutBook = (format: BookFormat, layout: string | undefined): boolean =>
+  layout === 'pre-paginated' || (FIXED_LAYOUT_FORMATS.has(format) && layout !== 'reflowable');
+
 /**
  * Lookup tables built from a Book[] for O(1) hash and metaHash queries during
  * batch import. Mutated in place by importBook so subsequent files in the

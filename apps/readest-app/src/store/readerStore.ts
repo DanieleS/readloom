@@ -7,7 +7,7 @@ import {
   BookProgress,
   ViewSettings,
   TimeInfo,
-  FIXED_LAYOUT_FORMATS,
+  isFixedLayoutBook,
 } from '@/types/book';
 import { Insets } from '@/types/misc';
 import { EnvConfigType } from '@/services/environment';
@@ -341,6 +341,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
           const doc = await new DocumentLoader(file, {
             nativeFilePath: nativeFilePath ?? undefined,
             reflowPDF: book.format === 'PDF' && !!config.viewSettings?.reflowPDF,
+            reflowFontSize: config.viewSettings?.defaultFontSize,
             widePages: makeWidePages(config),
             epubSnapshot,
           }).open();
@@ -448,8 +449,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
         book.metaHash = getMetadataHash(bookDoc.metadata);
       }
 
-      const isFixedLayout =
-        bookDoc.rendition?.layout === 'pre-paginated' || FIXED_LAYOUT_FORMATS.has(book.format);
+      const isFixedLayout = isFixedLayoutBook(book.format, bookDoc.rendition?.layout);
       const newBookData: BookData = {
         id,
         book,
