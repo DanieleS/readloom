@@ -40,6 +40,7 @@ import { eventDispatcher } from '@/utils/event';
 import { getCurrentRendererLayout, useDuoPose } from '@/hooks/useDuoPose';
 import { nextThemeMode } from '@/utils/ambientLight';
 import { saveViewSettings } from '@/helpers/settings';
+import { isTauriAppPlatform } from '@/services/environment';
 import { canToggleFullScreen, toggleFullScreen } from '@/utils/window';
 import { setCoverSpread } from '@/utils/spread';
 import MenuItem from '@/components/MenuItem';
@@ -537,6 +538,25 @@ const ViewMenu: React.FC<ViewMenuProps> = ({
         // Paginated reflowable pages are wiped in (#7575).
         disabled={!isScrolledMode && bookData.isFixedLayout}
       />
+
+      {/* Readloom: re-lay out the PDF's pages to the screen's width. */}
+      {bookData.book?.format === 'PDF' && isTauriAppPlatform() && (
+        <MenuItem
+          label={_('Reflow')}
+          Icon={viewSettings.reflowPDF ? MdCheck : undefined}
+          onClick={async () => {
+            await saveViewSettings(
+              envConfig,
+              bookKey,
+              'reflowPDF',
+              !viewSettings.reflowPDF,
+              true,
+              false,
+            );
+            recreateViewer(envConfig, bookKey);
+          }}
+        />
+      )}
 
       {bookData.book?.format === 'PDF' && appService?.supportsCanvasContext2DFilter && (
         <MenuItem

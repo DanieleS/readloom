@@ -33,6 +33,9 @@ env:
   # Its own package, so it installs next to upstream Readest instead of clashing with it.
   READLOOM_APPLICATION_ID: dev.kylobyte.readloom
   NDK_VERSION: 28.2.13676358
+  # pdfium for PDF reflow, loaded at runtime by readloom-core (bblanchon/pdfium-binaries).
+  PDFIUM_BUILD: '8218'
+  PDFIUM_SHA256: a6c7d074a41e049d61b6ca748fa87baed9da92db2e70f66e84cfd371db425aa3
 
 jobs:
   release:
@@ -144,6 +147,12 @@ jobs:
           # So the stamp has to come after the checkout.
           node -e "const f='package.json';const j=require('./'+f);j.version=process.env.VERSION;require('fs').writeFileSync(f, JSON.stringify(j,null,2)+'\n')"
           cp "$RUNNER_TEMP/keystore.properties" src-tauri/gen/android/keystore.properties
+          curl -sSfL -o "$RUNNER_TEMP/pdfium.tgz" \
+            "https://github.com/bblanchon/pdfium-binaries/releases/download/chromium%2F$PDFIUM_BUILD/pdfium-android-arm64.tgz"
+          echo "$PDFIUM_SHA256  $RUNNER_TEMP/pdfium.tgz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/pdfium.tgz" -C "$RUNNER_TEMP" lib/libpdfium.so
+          mkdir -p src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a
+          cp "$RUNNER_TEMP/lib/libpdfium.so" src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/
           pnpm tauri android build -t aarch64
           cp src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk "$GITHUB_WORKSPACE/$APK"
 
@@ -155,6 +164,10 @@ jobs:
           package=$("$build_tools/aapt2" dump badging "$APK" | sed -n "s/^package: name='\([^']*\)'.*/\1/p")
           if [ "$package" != "$READLOOM_APPLICATION_ID" ]; then
             echo "::error::APK package is $package, expected $READLOOM_APPLICATION_ID"
+            exit 1
+          fi
+          if ! unzip -l "$APK" | grep -q 'lib/arm64-v8a/libpdfium.so'; then
+            echo "::error::libpdfium.so is missing from the APK: PDF reflow would not work"
             exit 1
           fi
           actual=$("$build_tools/apksigner" verify --print-certs "$APK" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)

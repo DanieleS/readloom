@@ -340,6 +340,7 @@ export const useReaderStore = create<ReaderStore>((set, get) => ({
           const config = await configPromise;
           const doc = await new DocumentLoader(file, {
             nativeFilePath: nativeFilePath ?? undefined,
+            reflowPDF: book.format === 'PDF' && !!config.viewSettings?.reflowPDF,
             widePages: makeWidePages(config),
             epubSnapshot,
           }).open();

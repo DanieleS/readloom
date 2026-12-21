@@ -130,6 +130,9 @@ md-5 = "0.10"
 # the raw decoded bytes — or vice versa. Already in our transitive dep graph
 # (reqwest pulls it), so adding it explicitly costs nothing.
 percent-encoding = "2"
+# Readloom core: PDF reflow (pdfium + k2pdfopt).
+readloom-core = { path = "../../../crates/readloom-core" }
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
 
 # Cover thumbnail generation (Q2). We decode the cover image extracted
 # from the EPUB and, when its long edge exceeds the library-grid size,

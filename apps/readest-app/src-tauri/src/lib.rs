@@ -63,6 +63,7 @@ mod nightly_update;
 mod parser_common;
 mod pdf_parser;
 mod range_file;
+mod reflow_pdf;
 mod sentry_config;
 #[cfg(desktop)]
 mod spawn_fresh_browser;
@@ -713,6 +714,7 @@ pub fn run() {
             mobi_parser::extract_mobi_cover_full,
             pdf_parser::parse_pdf_metadata,
             pdf_parser::render_pdf_cover,
+            reflow_pdf::reflow_pdf_page,
             #[cfg(target_os = "macos")]
             macos::safari_auth::auth_with_safari,
             #[cfg(target_os = "macos")]
@@ -768,7 +770,9 @@ pub fn run() {
         // Serves local file byte-ranges to `RemoteFile` via `?path=&start=&end=`
         // (range-in-URL, not a `Range` header) so Android's WebView doesn't
         // re-apply the offset. Scope-gated by `asset_protocol_scope`.
-        .register_asynchronous_uri_scheme_protocol(range_file::SCHEME, range_file::handle);
+        .register_asynchronous_uri_scheme_protocol(range_file::SCHEME, range_file::handle)
+        // Reflowed PDF page strips (Readloom), see reflow_pdf.rs.
+        .register_asynchronous_uri_scheme_protocol(reflow_pdf::SCHEME, reflow_pdf::handle);
 
     #[cfg(desktop)]
     let builder = builder.plugin(

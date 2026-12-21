@@ -364,6 +364,8 @@ export interface BookStyle {
   invertImgColorInDark: boolean;
   transparentImageBackground: boolean;
   applyThemeToPDF: boolean;
+  // Readloom: open PDFs reflowed to the screen's width.
+  reflowPDF: boolean;
   contrast: number;
 }
 
