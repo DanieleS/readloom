@@ -78,6 +78,25 @@ pub fn strip_heights(height: u32, breaks: &[u32], target: u32) -> Vec<u32> {
     heights
 }
 
+/// Grey pixels as black ink on a transparent ground (grey+alpha pairs), so the
+/// reader can draw the text in its theme's colour through a CSS mask.
+pub fn ink_mask(grey: &[u8]) -> Vec<u8> {
+    grey.iter().flat_map(|&v| [0, 255 - v]).collect()
+}
+
+fn encode_png(
+    pixels: &[u8],
+    width: u32,
+    height: u32,
+    color: ExtendedColorType,
+) -> Result<Vec<u8>, PageError> {
+    let mut png = Vec::new();
+    PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
+        .write_image(pixels, width, height, color)
+        .map_err(PageError::Encode)?;
+    Ok(png)
+}
+
 pub fn reflow_page(page: &PdfPage, req: &PageRequest) -> Result<ReflowedStrips, PageError> {
     let page_width_pt = page.width().value as f64;
     let opts = ReflowOptions {
@@ -108,11 +127,6 @@ pub fn reflow_page(page: &PdfPage, req: &PageRequest) -> Result<ReflowedStrips, 
     .map_err(PageError::Reflow)?;
 
     let row = (reflowed.width * reflowed.bytes_per_pixel) as usize;
-    let color = if reflowed.bytes_per_pixel == 1 {
-        ExtendedColorType::L8
-    } else {
-        ExtendedColorType::Rgb8
-    };
     let mut strips = Vec::new();
     let mut top = 0usize;
     for h in strip_heights(
@@ -121,10 +135,11 @@ pub fn reflow_page(page: &PdfPage, req: &PageRequest) -> Result<ReflowedStrips, 
         STRIP_TARGET_HEIGHT,
     ) {
         let rows = &reflowed.pixels[top * row..(top + h as usize) * row];
-        let mut png = Vec::new();
-        PngEncoder::new_with_quality(&mut png, CompressionType::Fast, FilterType::Adaptive)
-            .write_image(rows, reflowed.width, h, color)
-            .map_err(PageError::Encode)?;
+        let png = if reflowed.bytes_per_pixel == 1 {
+            encode_png(&ink_mask(rows), reflowed.width, h, ExtendedColorType::La8)?
+        } else {
+            encode_png(rows, reflowed.width, h, ExtendedColorType::Rgb8)?
+        };
         strips.push(Strip { height: h, png });
         top += h as usize;
     }
@@ -137,6 +152,11 @@ pub fn reflow_page(page: &PdfPage, req: &PageRequest) -> Result<ReflowedStrips, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ink_mask_makes_white_transparent_and_black_opaque() {
+        assert_eq!(ink_mask(&[255, 0, 128]), vec![0, 0, 0, 255, 0, 127]);
+    }
 
     #[test]
     fn strips_cut_only_at_line_breaks_once_tall_enough() {

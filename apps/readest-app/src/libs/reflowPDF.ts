@@ -37,7 +37,10 @@ type ReflowSection = SectionItem & {
   unload: () => void;
 };
 
-export const getReflowParams = (): ReflowParams => {
+/** The font size at which reflowed text keeps its printed size. */
+const PRINTED_FONT_SIZE = 20;
+
+export const getReflowParams = (fontSize = 16): ReflowParams => {
   const dpr = window.devicePixelRatio || 1;
   // A CSS pixel is 1/160 in on Android and 1/96 in on desktops.
   const cssDpi = ['android', 'ios'].includes(getOSPlatform()) ? 160 : 96;
@@ -45,7 +48,7 @@ export const getReflowParams = (): ReflowParams => {
     width: Math.round(window.innerWidth * dpr),
     height: Math.round(window.innerHeight * dpr),
     dpi: Math.round(cssDpi * dpr),
-    textScale: 1,
+    textScale: fontSize / PRINTED_FONT_SIZE,
     quality: 0.7,
   };
 };
@@ -55,17 +58,24 @@ export const getReflowParams = (): ReflowParams => {
 export const stripURL = (key: string, strip: number, os: OsPlatform = getOSPlatform()): string =>
   `${['android', 'windows'].includes(os) ? `http://${SCHEME}.localhost` : `${SCHEME}://localhost`}/?key=${key}&strip=${strip}`;
 
+// Each strip is a block painted in the text colour through the strip, whose
+// ink is opaque and ground transparent: the text takes the theme's colours,
+// and the reader's image rules (size caps, filters, dark-mode inversion) don't
+// apply to it.
 export const pageXHTML = (page: ReflowedPageInfo, os?: OsPlatform): string =>
   '<?xml version="1.0" encoding="utf-8"?>\n' +
   `<html xmlns="${XHTML_NS}"><head><meta charset="utf-8"/><style>` +
   'body { margin: 0; padding: 0; } ' +
-  'img { display: block; width: 100%; height: auto; margin: 0; break-inside: avoid; }' +
+  '.strip { display: block; width: 100%; margin: 0; break-inside: avoid; ' +
+  'background-color: currentColor; ' +
+  '-webkit-mask-size: 100% 100%; mask-size: 100% 100%; ' +
+  '-webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }' +
   '</style></head><body>' +
   page.heights
-    .map(
-      (h, i) =>
-        `<img src="${stripURL(page.key, i, os).replaceAll('&', '&amp;')}" width="${page.width}" height="${h}" alt=""/>`,
-    )
+    .map((h, i) => {
+      const url = stripURL(page.key, i, os).replaceAll('&', '&amp;');
+      return `<div class="strip" style="aspect-ratio: ${page.width} / ${h}; -webkit-mask-image: url('${url}'); mask-image: url('${url}')"></div>`;
+    })
     .join('') +
   '</body></html>';
 
