@@ -5,7 +5,9 @@
 # upstream git instead, and a member fork would still sit in the graph and
 # clash on `links` with the git copy.
 members = [
-  "apps/readest-app/src-tauri"
+  "apps/readest-app/src-tauri",
+  "crates/k2pdfopt-sys",
+  "crates/readloom-core"
 ]
 exclude = [
   # Readest Lite is its own workspace: its cairo-rs 0.22 and GTK's cairo-sys-rs 0.18 both declare

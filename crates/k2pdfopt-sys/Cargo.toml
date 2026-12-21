@@ -1,0 +1,11 @@
+[package]
+name = "k2pdfopt-sys"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+description = "Builds libk2pdfopt (KOReader's per-page reflow API) and leptonica, with a small C shim"
+links = "k2pdfopt"
+build = "build.rs"
+
+[build-dependencies]
+cc = "1"

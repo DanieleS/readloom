@@ -1,0 +1,12 @@
+[package]
+name = "readloom-core"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }
+k2pdfopt-sys = { version = "0.1.0", path = "../k2pdfopt-sys" }
+pdfium-render = { version = "0.9.8", default-features = false, features = ["pdfium_latest", "thread_safe"] }
+serde = { workspace = true, features = ["derive"] }
+serde_json.workspace = true
