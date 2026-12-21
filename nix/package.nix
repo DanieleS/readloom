@@ -42,6 +42,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
             ../apps/readest-app/src-tauri/plugins/tauri-plugin-turso
             ../apps/readest-app/src-tauri/plugins/tauri-plugin-webview-upgrade
 
+            ../crates
             ../packages
             ../patches
 
@@ -118,7 +119,7 @@ rustPlatform.buildRustPackage (finalAttrs: {
   };
 
   cargoRoot = "../..";
-  cargoHash = "sha256-19XijXu/rtj/n6+/Z07AndiDwBwvxCt+uZEvK0aXtR8=";
+  cargoHash = "";
 
   buildAndTestSubdir = "src-tauri";
 
