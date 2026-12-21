@@ -3,6 +3,19 @@ name: Build with Nix
 on:
   push:
     branches: [main]
+  # Also on pull requests that can break the Nix build, so it fails before
+  # merge instead of on main (e.g. new workspace crates missing from
+  # Cargo.cef.lock or from the source fileset in nix/package.nix).
+  pull_request:
+    paths:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'Cargo.cef.lock'
+      - 'crates/**'
+      - 'nix/**'
+      - 'flake.nix'
+      - 'flake.lock'
+      - '.github/workflows/nix-build.yml'
 concurrency:
   group: nix-${{ github.ref }}
   cancel-in-progress: true
