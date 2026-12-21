@@ -22,3 +22,11 @@
 [submodule "apps/readest-app/src-tauri/plugins/tauri-plugin-webview-upgrade"]
 	path = apps/readest-app/src-tauri/plugins/tauri-plugin-webview-upgrade
 	url = https://github.com/readest/tauri-plugin-webview-upgrade.git
+[submodule "crates/k2pdfopt-sys/vendor/libk2pdfopt"]
+	path = crates/k2pdfopt-sys/vendor/libk2pdfopt
+	url = https://github.com/koreader/libk2pdfopt
+	shallow = true
+[submodule "crates/k2pdfopt-sys/vendor/leptonica"]
+	path = crates/k2pdfopt-sys/vendor/leptonica
+	url = https://github.com/DanBloomberg/leptonica
+	shallow = true
