@@ -6,9 +6,25 @@ import {
   pageXHTML,
   stripURL,
   type ReflowParams,
+  type ReflowSettings,
 } from '@/libs/reflowPDF';
 
-const params: ReflowParams = { width: 1080, height: 2340, dpi: 420, textScale: 1, quality: 0.7 };
+const params: ReflowParams = {
+  width: 1080,
+  height: 2340,
+  dpi: 420,
+  textScale: 1,
+  quality: 0.7,
+  lineHeight: 1.4,
+  justify: true,
+};
+
+const settings: ReflowSettings = {
+  defaultFontSize: 16,
+  lineHeight: 1.4,
+  fullJustification: true,
+  useBookLayout: false,
+};
 
 const pdfBook = (pages: number): BookDoc =>
   ({
@@ -21,7 +37,12 @@ const pdfBook = (pages: number): BookDoc =>
     getCover: async () => null,
   }) as unknown as BookDoc;
 
-const page = (key: string) => ({ key, width: 1080, heights: [500, 480, 120] });
+const page = (key: string) => ({
+  key,
+  width: 1080,
+  heights: [500, 480, 120],
+  starts: [0, 0.5, 0.9],
+});
 
 describe('stripURL', () => {
   it('uses the http://<scheme>.localhost form on Android and Windows', () => {
@@ -36,7 +57,7 @@ describe('stripURL', () => {
 describe('pageXHTML', () => {
   it('draws each strip, in order, as a block with the strip in the ink of each theme mode', () => {
     const doc = new DOMParser().parseFromString(
-      pageXHTML(page('k1'), { light: '#171717', dark: '#E0E0E0' }, 'android'),
+      pageXHTML(page('k1'), { light: '#171717', dark: '#E0E0E0' }, params, 'android'),
       'application/xhtml+xml',
     );
     expect(doc.querySelector('parsererror')).toBeNull();
@@ -62,8 +83,23 @@ describe('pageXHTML', () => {
 
 describe('getReflowParams', () => {
   it('sizes the text from the font size setting, 20px being the printed size', () => {
-    expect(getReflowParams(16).textScale).toBe(0.8);
-    expect(getReflowParams(20).textScale).toBe(1);
+    expect(getReflowParams(settings).textScale).toBe(0.8);
+    expect(getReflowParams({ ...settings, defaultFontSize: 20 }).textScale).toBe(1);
+  });
+  it('follows the line spacing, the justification and the column width', () => {
+    const { width, lineHeight, justify } = getReflowParams(
+      { ...settings, lineHeight: 1.8, fullJustification: false },
+      300,
+    );
+    expect({ width, lineHeight, justify }).toEqual({
+      width: 300 * window.devicePixelRatio,
+      lineHeight: 1.8,
+      justify: false,
+    });
+  });
+  it("keeps the PDF's own spacing and alignment under Use Book Layout", () => {
+    const { lineHeight, justify } = getReflowParams({ ...settings, useBookLayout: true });
+    expect({ lineHeight, justify }).toEqual({ lineHeight: null, justify: null });
   });
 });
 
@@ -84,6 +120,7 @@ describe('makeReflowedPDF', () => {
       path: '/books/paper.pdf',
       page: 0,
       ...params,
+      quality: 0.3,
     });
 
     const section = book.sections[1] as unknown as { loadContent: () => Promise<string> };

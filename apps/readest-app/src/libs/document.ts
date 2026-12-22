@@ -8,6 +8,8 @@ import { stripDuplicateMarker } from '@/utils/path';
 import type { WidePagesOptions } from '@/utils/spread';
 import * as epubcfi from 'foliate-js/epubcfi.js';
 import type { ResourceCache } from '@/services/resourceCache';
+import type { ReflowSettings } from '@/libs/reflowPDF';
+import type { Renderer } from '@/types/view';
 
 export const CFI = epubcfi;
 
@@ -157,6 +159,9 @@ export interface BookDoc {
   // book holds a pdf.js document whose dedicated worker survives GC, so
   // dropping the reference leaks the whole parsed file (#5387).
   destroy?(): void | Promise<void>;
+  // Present on a reflowed PDF (Readloom): lays its pages out for the renderer's
+  // column width and these settings, keeping the reading position.
+  relayout?(renderer: Renderer, settings: ReflowSettings): Promise<void>;
 
   // Container access, present on EPUB. Recorded narration needs both: the SMIL
   // files as text, the audio as blobs. Hrefs are zip paths, as resolved on
@@ -235,8 +240,8 @@ export interface DocumentLoaderOptions {
    * opens as usual.
    */
   reflowPDF?: boolean;
-  /** The reader's font size, which sets the reflowed text's size. */
-  reflowFontSize?: number;
+  /** The reader's settings, which the reflowed text follows. */
+  reflowSettings?: ReflowSettings;
   /**
    * Lay out each wide page of a comic (a double-page spread stored as one
    * image) as a spread of its own. The pages are measured up front, reading
@@ -408,7 +413,7 @@ export class DocumentLoader {
   private file: File;
   private nativeFilePath?: string;
   private reflowPDF: boolean;
-  private reflowFontSize?: number;
+  private reflowSettings?: ReflowSettings;
   private widePages?: WidePagesOptions;
   private epubSnapshot?: string | null;
 
@@ -416,7 +421,7 @@ export class DocumentLoader {
     this.file = file;
     this.nativeFilePath = options.nativeFilePath;
     this.reflowPDF = !!options.reflowPDF;
-    this.reflowFontSize = options.reflowFontSize;
+    this.reflowSettings = options.reflowSettings;
     this.widePages = options.widePages;
     this.epubSnapshot = options.epubSnapshot;
   }
@@ -827,10 +832,10 @@ export class DocumentLoader {
         const { makePDF } = await import('foliate-js/pdf.js');
         book = await makePDF(this.file);
         format = 'PDF';
-        if (this.reflowPDF && this.nativeFilePath) {
+        if (this.reflowPDF && this.reflowSettings && this.nativeFilePath) {
           const { getReflowParams, makeReflowedPDF } = await import('@/libs/reflowPDF');
           const pdf = book as unknown as BookDoc;
-          const params = getReflowParams(this.reflowFontSize);
+          const params = getReflowParams(this.reflowSettings);
           book = await makeReflowedPDF(pdf, this.nativeFilePath, params).catch((e: unknown) => {
             console.warn('PDF reflow unavailable, opening the PDF as is', e);
             return pdf;
