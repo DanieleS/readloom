@@ -34,23 +34,29 @@ describe('stripURL', () => {
 });
 
 describe('pageXHTML', () => {
-  it('draws each strip, in order, as a block masked by the strip in the text colour', () => {
+  it('draws each strip, in order, as a block with the strip in the ink of each theme mode', () => {
     const doc = new DOMParser().parseFromString(
-      pageXHTML(page('k1'), 'android'),
+      pageXHTML(page('k1'), { light: '#171717', dark: '#E0E0E0' }, 'android'),
       'application/xhtml+xml',
     );
     expect(doc.querySelector('parsererror')).toBeNull();
     // No <img>: the reader restyles images (size caps, filters, dark-mode inversion).
     expect(doc.querySelector('img')).toBeNull();
     const strips = Array.from(doc.querySelectorAll('div.strip'));
-    expect(strips.map((d) => d.getAttribute('style'))).toEqual([
-      "aspect-ratio: 1080 / 500; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=0'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=0')",
-      "aspect-ratio: 1080 / 480; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=1'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=1')",
-      "aspect-ratio: 1080 / 120; -webkit-mask-image: url('http://reflowpdf.localhost/?key=k1&strip=2'); mask-image: url('http://reflowpdf.localhost/?key=k1&strip=2')",
-    ]);
+    const url = (i: number, ink: string) =>
+      `url('http://reflowpdf.localhost/?key=k1&strip=${i}&ink=${ink}')`;
+    expect(strips.map((d) => d.getAttribute('style'))).toEqual(
+      [500, 480, 120].map(
+        (h, i) =>
+          `aspect-ratio: 1080 / ${h}; --light: ${url(i, '171717')}; --dark: ${url(i, 'e0e0e0')}`,
+      ),
+    );
     const css = doc.querySelector('style')?.textContent ?? '';
-    expect(css).toContain('background-color: currentColor');
+    expect(css).toContain('background-image: var(--light)');
+    expect(css).toContain('body.theme-dark .strip { background-image: var(--dark)');
     expect(css).toContain('break-inside: avoid');
+    // A CSS mask is lost when the page is captured for the page-turn animation.
+    expect(css).not.toContain('mask');
   });
 });
 

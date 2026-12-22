@@ -84,6 +84,21 @@ pub fn ink_mask(grey: &[u8]) -> Vec<u8> {
     grey.iter().flat_map(|&v| [0, 255 - v]).collect()
 }
 
+/// A strip (as `reflow_page` encodes it) with its ink in `rgb`. The reader
+/// asks for the theme's text colour: plain pixels, as a mask or a filter
+/// can be lost when the page is captured for a page-turn animation.
+pub fn tint_png(png: &[u8], rgb: [u8; 3]) -> Result<Vec<u8>, PageError> {
+    let strip = image::load_from_memory_with_format(png, image::ImageFormat::Png)
+        .map_err(PageError::Encode)?
+        .into_luma_alpha8();
+    let (width, height) = strip.dimensions();
+    let pixels: Vec<u8> = strip
+        .pixels()
+        .flat_map(|p| [rgb[0], rgb[1], rgb[2], p.0[1]])
+        .collect();
+    encode_png(&pixels, width, height, ExtendedColorType::Rgba8)
+}
+
 fn encode_png(
     pixels: &[u8],
     width: u32,
@@ -152,6 +167,18 @@ pub fn reflow_page(page: &PdfPage, req: &PageRequest) -> Result<ReflowedStrips, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tint_png_paints_the_ink_and_keeps_its_coverage() {
+        let png = encode_png(&ink_mask(&[255, 0, 128]), 3, 1, ExtendedColorType::La8).unwrap();
+        let tinted = image::load_from_memory(&tint_png(&png, [10, 20, 30]).unwrap())
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(
+            tinted.into_raw(),
+            vec![10, 20, 30, 0, 10, 20, 30, 255, 10, 20, 30, 127]
+        );
+    }
 
     #[test]
     fn ink_mask_makes_white_transparent_and_black_opaque() {

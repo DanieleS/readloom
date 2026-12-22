@@ -1,6 +1,7 @@
 import type { BookDoc, SectionItem } from '@/libs/document';
 import { CFI } from '@/libs/document';
 import { getOSPlatform } from '@/utils/misc';
+import { getThemeCode } from '@/utils/style';
 import type { OsPlatform } from '@/types/system';
 
 // Readloom's PDF reflow: each PDF page becomes a reflowable section made of
@@ -58,26 +59,45 @@ export const getReflowParams = (fontSize = 16): ReflowParams => {
 export const stripURL = (key: string, strip: number, os: OsPlatform = getOSPlatform()): string =>
   `${['android', 'windows'].includes(os) ? `http://${SCHEME}.localhost` : `${SCHEME}://localhost`}/?key=${key}&strip=${strip}`;
 
-// Each strip is a block painted in the text colour through the strip, whose
-// ink is opaque and ground transparent: the text takes the theme's colours,
-// and the reader's image rules (size caps, filters, dark-mode inversion) don't
-// apply to it.
-export const pageXHTML = (page: ReflowedPageInfo, os?: OsPlatform): string =>
-  '<?xml version="1.0" encoding="utf-8"?>\n' +
-  `<html xmlns="${XHTML_NS}"><head><meta charset="utf-8"/><style>` +
-  'body { margin: 0; padding: 0; } ' +
-  '.strip { display: block; width: 100%; margin: 0; break-inside: avoid; ' +
-  'background-color: currentColor; ' +
-  '-webkit-mask-size: 100% 100%; mask-size: 100% 100%; ' +
-  '-webkit-mask-repeat: no-repeat; mask-repeat: no-repeat; }' +
-  '</style></head><body>' +
-  page.heights
-    .map((h, i) => {
-      const url = stripURL(page.key, i, os).replaceAll('&', '&amp;');
-      return `<div class="strip" style="aspect-ratio: ${page.width} / ${h}; -webkit-mask-image: url('${url}'); mask-image: url('${url}')"></div>`;
-    })
-    .join('') +
-  '</body></html>';
+/** The text colour of the strips, for light and dark theme modes. */
+export interface Inks {
+  light: string;
+  dark: string;
+}
+
+/** The current theme's text colour; the other mode keeps the default theme's. */
+export const getInks = (): Inks => {
+  const { fg, isDarkMode } = getThemeCode();
+  return isDarkMode ? { light: '#171717', dark: fg } : { light: fg, dark: '#e0e0e0' };
+};
+
+// Each strip is a block showing a PNG of its text in the theme's text colour
+// on a transparent ground (Rust tints it on request). No <img>, which the
+// reader restyles (size caps, filters, dark-mode inversion), and no CSS mask,
+// which is lost when the page is captured for the page-turn animation.
+export const pageXHTML = (page: ReflowedPageInfo, inks: Inks, os?: OsPlatform): string => {
+  const url = (strip: number, ink: string) =>
+    `url('${stripURL(page.key, strip, os)}&ink=${ink.replace('#', '').toLowerCase()}')`.replaceAll(
+      '&',
+      '&amp;',
+    );
+  return (
+    '<?xml version="1.0" encoding="utf-8"?>\n' +
+    `<html xmlns="${XHTML_NS}"><head><meta charset="utf-8"/><style>` +
+    'body { margin: 0; padding: 0; } ' +
+    '.strip { display: block; width: 100%; margin: 0; break-inside: avoid; ' +
+    'background-image: var(--light); background-size: 100% 100%; background-repeat: no-repeat; } ' +
+    'body.theme-dark .strip { background-image: var(--dark); }' +
+    '</style></head><body>' +
+    page.heights
+      .map(
+        (h, i) =>
+          `<div class="strip" style="aspect-ratio: ${page.width} / ${h}; --light: ${url(i, inks.light)}; --dark: ${url(i, inks.dark)}"></div>`,
+      )
+      .join('') +
+    '</body></html>'
+  );
+};
 
 /**
  * Turns `pdf`, the PDF's pdf.js book, into a reflowed one. Rejects when the
@@ -89,6 +109,7 @@ export async function makeReflowedPDF(
   path: string,
   params: ReflowParams = getReflowParams(),
   invoke?: Invoke,
+  inks: Inks = getInks(),
 ): Promise<BookDoc> {
   const call: Invoke = invoke ?? (await import('@tauri-apps/api/core')).invoke;
   const reflow = (page: number) =>
@@ -99,7 +120,7 @@ export async function makeReflowedPDF(
   const urls = new Map<number, string>();
   const sections: ReflowSection[] = pdf.sections.map((_, index) => {
     const loadContent = async () => {
-      const xhtml = pageXHTML(await reflow(index));
+      const xhtml = pageXHTML(await reflow(index), inks);
       // Get the next page ready while this one is read.
       if (index + 1 < pdf.sections.length) reflow(index + 1).catch(() => {});
       return xhtml;
