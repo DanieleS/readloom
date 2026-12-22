@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use pdfium_render::prelude::{Pdfium, PdfiumError};
-use readloom_core::page::{reflow_page, PageRequest, ReflowedStrips};
+use readloom_core::page::{reflow_page, tint_png, PageRequest, ReflowedStrips};
 use serde::Serialize;
 use tauri::http::{Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, Runtime, UriSchemeContext, UriSchemeResponder};
@@ -144,6 +144,15 @@ pub async fn reflow_pdf_page<R: Runtime>(
     })
 }
 
+/// `rrggbb` as RGB.
+fn parse_ink(hex: &str) -> Option<[u8; 3]> {
+    if hex.len() != 6 {
+        return None;
+    }
+    let v = u32::from_str_radix(hex, 16).ok()?;
+    Some([(v >> 16) as u8, (v >> 8) as u8, v as u8])
+}
+
 fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
@@ -159,9 +168,14 @@ pub fn handle<R: Runtime>(
     let query = request.uri().query().unwrap_or("");
     let key = query_param(query, "key").and_then(|k| u64::from_str_radix(k, 16).ok());
     let strip = query_param(query, "strip").and_then(|s| s.parse::<usize>().ok());
+    let ink = query_param(query, "ink").and_then(parse_ink);
     let png = key
         .zip(strip)
-        .and_then(|(key, strip)| Some(cache_get(key)?.strips.get(strip)?.png.clone()));
+        .and_then(|(key, strip)| Some(cache_get(key)?.strips.get(strip)?.png.clone()))
+        .and_then(|png| match ink {
+            Some(rgb) => tint_png(&png, rgb).ok(),
+            None => Some(png),
+        });
     let response = match png {
         Some(png) => Response::builder()
             .status(StatusCode::OK)
@@ -179,7 +193,14 @@ pub fn handle<R: Runtime>(
 
 #[cfg(test)]
 mod tests {
-    use super::query_param;
+    use super::{parse_ink, query_param};
+
+    #[test]
+    fn parses_ink_colours() {
+        assert_eq!(parse_ink("0a14ff"), Some([10, 20, 255]));
+        assert_eq!(parse_ink("fff"), None);
+        assert_eq!(parse_ink("zzzzzz"), None);
+    }
 
     #[test]
     fn reads_query_params() {
