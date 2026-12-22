@@ -164,6 +164,38 @@ describe('relayout of a reflowed PDF (browser)', () => {
     expect(place()!.start, 'back at the first size').toBeCloseTo(before.start, 5);
   });
 
+  it.each([1, 2, 3])('keeps a page of %i strips through a new layout', async (count) => {
+    // Pages of `count` 400px strips (200 CSS pixels at this test's scale).
+    await open({}, [400, 40 + 215 * count]);
+    await renderer.goTo({ index: 1 });
+    await settle();
+    // Turning pages, the paginator holds on to what the page shows.
+    for (let i = 0; i < 4; i++) await renderer.next();
+    await settle();
+    const before = place()!;
+    expect(before).toMatchObject({ index: 1 });
+    expect(before.start).toBeGreaterThan(0.2);
+    // Any attribute lays the pages out again, with nothing to reflow.
+    renderer.setAttribute('margin-bottom', '21px');
+    await settle();
+    expect(place()).toMatchObject({ index: 1, start: before.start });
+  });
+
+  it('does not measure the column on a page still loading', async () => {
+    const { relayout } = await open();
+    await renderer.goTo({ index: 1 });
+    await settle();
+    const [first] = renderer.getContents();
+    const { style } = first!.doc.documentElement;
+    const available = style.getPropertyValue('--available-width');
+    style.removeProperty('--available-width');
+    first!.doc.body.style.width = '390px';
+    calls = [];
+    await relayout();
+    style.setProperty('--available-width', available);
+    expect(calls).toHaveLength(0);
+  });
+
   it('wraps the text to the column when the margins change', async () => {
     await open();
     await renderer.goTo({ index: 0 });

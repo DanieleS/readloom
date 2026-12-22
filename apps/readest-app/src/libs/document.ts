@@ -5,6 +5,7 @@ import { configureZip } from '@/utils/zip';
 import { getOSPlatform } from '@/utils/misc';
 import { installPDFImageShrink } from '@/libs/pdfImageShrink';
 import { stripDuplicateMarker } from '@/utils/path';
+import { eventDispatcher } from '@/utils/event';
 import type { WidePagesOptions } from '@/utils/spread';
 import * as epubcfi from 'foliate-js/epubcfi.js';
 import type { ResourceCache } from '@/services/resourceCache';
@@ -838,6 +839,9 @@ export class DocumentLoader {
           const params = getReflowParams(this.reflowSettings);
           book = await makeReflowedPDF(pdf, this.nativeFilePath, params).catch((e: unknown) => {
             console.warn('PDF reflow unavailable, opening the PDF as is', e);
+            // Say why: on a phone there is no console to look at.
+            const message = `Reflow: ${e instanceof Error ? e.message : String(e)}`;
+            eventDispatcher.dispatch('toast', { type: 'error', message, timeout: 10000 });
             return pdf;
           });
         }

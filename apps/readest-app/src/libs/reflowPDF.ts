@@ -138,13 +138,18 @@ const paramsKey = (params: ReflowParams) => Object.values(params).join(' ');
 // on a transparent ground (Rust tints it on request). No <img>, which the
 // reader restyles (size caps, filters, dark-mode inversion), and no CSS mask,
 // which is lost when the page is captured for the page-turn animation.
+//
+// The two thin <i> give the paginator something to hold on to. It keeps the
+// reading position as a range from the first visible element to the last, and
+// such a range over one or two childless strips has no client rects: it then
+// went back to the section's start on any new layout or reopening.
 const stripsHTML = (page: ReflowedPageInfo, inks: Inks, os?: OsPlatform): string => {
   const url = (strip: number, ink: string) =>
     `url('${inkedStripURL(page.key, strip, ink, os)}')`.replaceAll('&', '&amp;');
   return page.heights
     .map(
       (h, i) =>
-        `<div class="strip" data-start="${page.starts[i]}" style="aspect-ratio: ${page.width} / ${h}; --light: ${url(i, inks.light)}; --dark: ${url(i, inks.dark)}"></div>`,
+        `<div class="strip" data-start="${page.starts[i]}" style="aspect-ratio: ${page.width} / ${h}; --light: ${url(i, inks.light)}; --dark: ${url(i, inks.dark)}"><i></i><i></i></div>`,
     )
     .join('');
 };
@@ -160,12 +165,17 @@ export const pageXHTML = (
   'body { margin: 0; padding: 0; } ' +
   '.strip { display: block; width: 100%; margin: 0; break-inside: avoid; ' +
   'background-image: var(--light); background-size: 100% 100%; background-repeat: no-repeat; } ' +
-  'body.theme-dark .strip { background-image: var(--dark); }' +
+  'body.theme-dark .strip { background-image: var(--dark); } ' +
+  '.strip > i { display: block; height: 1px; }' +
   `</style></head><body data-reflow="${paramsKey(params)}">` +
   stripsHTML(page, inks, os) +
   '</body></html>';
 
 const getStrips = (doc: Document) => Array.from(doc.querySelectorAll<HTMLElement>('.strip'));
+
+/** Whether the paginator has laid `doc` out: before that its width is the page's. */
+const isLaidOut = (doc: Document) =>
+  !!doc.documentElement.style.getPropertyValue('--available-width');
 
 const startOf = (strip: HTMLElement) => Number(strip.dataset['start']);
 
@@ -198,16 +208,19 @@ const replaceStrips = (doc: Document, html: string) => {
   old.forEach((strip) => strip.remove());
 };
 
+/** Longest wait for the strips' images before showing the page without them. */
+const PRELOAD_TIMEOUT_MS = 2000;
+
 /** Fetches a page's strips, so that they don't blink in one by one. */
 const preloadStrips = (doc: Document, page: ReflowedPageInfo, inks: Inks) => {
   const ink = doc.body.classList.contains('theme-dark') ? inks.dark : inks.light;
-  return Promise.all(
-    page.heights.map((_, i) => {
-      const img = doc.createElement('img');
-      img.src = inkedStripURL(page.key, i, ink);
-      return img.decode().catch(() => {});
-    }),
-  );
+  const loaded = page.heights.map((_, i) => {
+    const img = doc.createElement('img');
+    img.src = inkedStripURL(page.key, i, ink);
+    return img.decode().catch(() => {});
+  });
+  const timeout = new Promise((resolve) => setTimeout(resolve, PRELOAD_TIMEOUT_MS));
+  return Promise.race([Promise.all(loaded), timeout]);
 };
 
 /** A setting is often changed in quick steps: reflow once they stop. */
@@ -233,8 +246,20 @@ export async function makeReflowedPDF(
   inks: Inks = getInks(),
 ): Promise<BookDoc> {
   const call: Invoke = invoke ?? (await import('@tauri-apps/api/core')).invoke;
-  const reflow = (page: number, params: ReflowParams) =>
-    call<ReflowedPageInfo>('reflow_pdf_page', { path, page, ...params });
+  // A page is asked for again while it is being reflowed (prefetched, then
+  // loaded): wait for that one instead of reflowing it twice.
+  const pending = new Map<string, Promise<ReflowedPageInfo>>();
+  const reflow = (page: number, params: ReflowParams) => {
+    const key = `${page} ${paramsKey(params)}`;
+    let result = pending.get(key);
+    if (!result) {
+      result = call<ReflowedPageInfo>('reflow_pdf_page', { path, page, ...params }).finally(() =>
+        pending.delete(key),
+      );
+      pending.set(key, result);
+    }
+    return result;
+  };
 
   // Only finds out whether reflow works, so a coarse one does: the column's
   // width isn't known yet, and the book often opens on another page.
@@ -288,6 +313,7 @@ export async function makeReflowedPDF(
   const relayout = async (renderer: Renderer, settings: ReflowSettings) => {
     const contents = () => renderer.getContents().filter(({ doc }) => doc.body?.dataset['reflow']);
     const measured = contents()
+      .filter(({ doc }) => isLaidOut(doc))
       .map(({ doc }) => getStrips(doc)[0]?.getBoundingClientRect().width)
       .find((width) => width);
     let next = getReflowParams(settings, measured ?? expectedColumnWidth(renderer));
@@ -309,9 +335,9 @@ export async function makeReflowedPDF(
     if (outdated().length) await new Promise((resolve) => setTimeout(resolve, RELAYOUT_DELAY_MS));
 
     while (!isStale()) {
-      const pending = outdated();
+      const left = outdated();
       // The page being read comes first.
-      const content = pending.find(({ doc }) => firstVisibleStrip(renderer, doc)) ?? pending[0];
+      const content = left.find(({ doc }) => firstVisibleStrip(renderer, doc)) ?? left[0];
       if (!content) break;
       const { doc, index = 0 } = content;
       const page = await reflow(index, next).catch((e: unknown) => {
