@@ -86,6 +86,8 @@ pub struct ReflowedPageInfo {
     pub key: String,
     pub width: u32,
     pub heights: Vec<u32>,
+    /// How much of the page's content comes before each strip, 0..1.
+    pub starts: Vec<f64>,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -99,6 +101,8 @@ pub async fn reflow_pdf_page<R: Runtime>(
     dpi: u32,
     text_scale: f64,
     quality: f64,
+    line_height: Option<f64>,
+    justify: Option<bool>,
 ) -> Result<ReflowedPageInfo, String> {
     let file = PathBuf::from(&path);
     if !is_safe_path(&file) || !app.asset_protocol_scope().is_allowed(&file) {
@@ -110,10 +114,13 @@ pub async fn reflow_pdf_page<R: Runtime>(
         dpi: dpi.clamp(72, 800),
         text_scale: text_scale.clamp(0.3, 4.0),
         quality: quality.clamp(0.3, 2.0),
+        line_height: line_height.map(|h| h.clamp(0.8, 4.0)),
+        justify,
     };
     let mut hasher = DefaultHasher::new();
     (&path, page, req.width, req.height, req.dpi).hash(&mut hasher);
     (req.text_scale.to_bits(), req.quality.to_bits()).hash(&mut hasher);
+    (req.line_height.map(f64::to_bits), req.justify).hash(&mut hasher);
     let key = hasher.finish();
 
     let strips = match cache_get(key) {
@@ -141,6 +148,7 @@ pub async fn reflow_pdf_page<R: Runtime>(
         key: format!("{key:016x}"),
         width: strips.width,
         heights: strips.strips.iter().map(|s| s.height).collect(),
+        starts: strips.strips.iter().map(|s| s.start).collect(),
     })
 }
 

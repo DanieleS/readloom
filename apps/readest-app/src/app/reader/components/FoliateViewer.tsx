@@ -934,8 +934,16 @@ const FoliateViewer: React.FC<{
     setNavigating(false);
   }, []);
 
+  // A reflowed PDF's pages are images: laid out again, not restyled.
+  const relayoutPDF = (renderer = viewRef.current?.renderer) => {
+    const viewSettings = getViewSettings(bookKey);
+    if (renderer && viewSettings) void bookDoc.relayout?.(renderer, viewSettings);
+  };
+
   const stabilizedHandler = useCallback(() => {
     setLoading(false);
+    // Margins, columns or a resize can have changed the column's width.
+    relayoutPDF();
     // Layout/relayout warichu after paginator has set column-width via columnize()
     const contents = viewRef.current?.renderer?.getContents?.() || [];
     const vs = getViewSettings(bookKey);
@@ -1329,6 +1337,7 @@ const FoliateViewer: React.FC<{
         view.renderer.setAttribute('max-block-size', `${maxBlockSize}px`);
       }
       applyMarginAndGapRef.current();
+      relayoutPDF(view.renderer);
 
       // If the URL carries ?cfi=... (e.g. opened from a deep link / annotation
       // export link), use it as the initial location instead of the saved one.
@@ -1578,6 +1587,16 @@ const FoliateViewer: React.FC<{
     viewSettings?.contrast,
     viewSettings?.hideScrollbar,
     viewSettings?.isEink,
+  ]);
+
+  useEffect(() => {
+    relayoutPDF();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    viewSettings?.defaultFontSize,
+    viewSettings?.lineHeight,
+    viewSettings?.fullJustification,
+    viewSettings?.useBookLayout,
   ]);
 
   // The annotation overlay lives outside the content iframe, so its blend mode
