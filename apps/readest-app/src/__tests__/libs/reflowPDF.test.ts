@@ -130,6 +130,19 @@ describe('makeReflowedPDF', () => {
     expect(invoke).toHaveBeenCalledWith('reflow_pdf_page', expect.objectContaining({ page: 2 }));
   });
 
+  it('waits for a page being reflowed instead of asking for it twice', async () => {
+    const invoke = vi.fn(async (_cmd: string, args: Record<string, unknown>) => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return page(`p${args['page']}`);
+    });
+    const book = await makeReflowedPDF(pdfBook(3), '/p.pdf', params, invoke as never);
+    const load = (i: number) =>
+      (book.sections[i] as unknown as { loadContent: () => Promise<string> }).loadContent();
+    await load(0);
+    await load(1);
+    expect(invoke.mock.calls.slice(1).map(([, a]) => a['page'])).toEqual([0, 1, 2]);
+  });
+
   it('does not prefetch past the last page', async () => {
     const invoke = vi.fn(async (_cmd: string, args: Record<string, unknown>) =>
       page(`p${args['page']}`),
